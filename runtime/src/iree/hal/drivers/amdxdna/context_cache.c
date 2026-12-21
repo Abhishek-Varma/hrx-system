@@ -6,6 +6,8 @@
 
 #include "iree/hal/drivers/amdxdna/context_cache.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "iree/base/threading/mutex.h"
@@ -166,10 +168,36 @@ static void iree_hal_amdxdna_context_cache_invalidate_leases(
   }
 }
 
+// HRX_CTX_TRACE=1: every hardware-context create and eviction, with a monotonic
+// timestamp. A client that configures the array once and relies on it across
+// dispatches (the FLM flint overlay) loses that configuration whenever the
+// context behind it is recreated, and there is no way to see that from outside.
+// This is the measurement that says whether such churn happens mid-prefill.
+static bool iree_hal_amdxdna_ctx_trace_enabled(void) {
+  static int enabled = -1;
+  if (enabled < 0) {
+    const char* env = getenv("HRX_CTX_TRACE");
+    enabled = (env && env[0] && env[0] != '0') ? 1 : 0;
+  }
+  return enabled != 0;
+}
+
+static void iree_hal_amdxdna_ctx_trace(const char* what,
+                                       iree_host_size_t count,
+                                       iree_host_size_t capacity) {
+  if (!iree_hal_amdxdna_ctx_trace_enabled()) return;
+  fprintf(stderr, "[hrx ctx] %12.6f %s count=%zu capacity=%zu\n",
+          (double)iree_time_now() / 1e9, what, (size_t)count,
+          (size_t)capacity);
+  fflush(stderr);
+}
+
 static void iree_hal_amdxdna_context_cache_entry_destroy(
     iree_hal_amdxdna_device_context_cache_t* context_cache,
     iree_hal_amdxdna_context_cache_entry_t* entry) {
   if (!entry) return;
+  iree_hal_amdxdna_ctx_trace("destroy", context_cache->count,
+                             context_cache->capacity);
   iree_allocator_t host_allocator = context_cache->host_allocator;
   iree_hal_amdxdna_context_cache_invalidate_leases(entry);
   if (entry->context_ref) {
@@ -625,6 +653,8 @@ static iree_status_t iree_hal_amdxdna_context_cache_get_or_create_internal(
     iree_slim_mutex_unlock(&context_cache->mutex);
     return status;
   }
+  iree_hal_amdxdna_ctx_trace("create", context_cache->count,
+                             context_cache->capacity);
 
   iree_hal_amdxdna_context_cache_entry_t* entry = NULL;
   status = iree_allocator_malloc(context_cache->host_allocator, sizeof(*entry),
