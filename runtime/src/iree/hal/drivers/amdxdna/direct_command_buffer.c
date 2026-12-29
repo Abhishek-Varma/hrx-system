@@ -3074,6 +3074,9 @@ static iree_status_t iree_hal_amdxdna_direct_command_buffer_flush_chains(
             }
           }
         }
+        // An entry adopted after the miss check submits this group itself, so
+        // it is no longer an uncached fallback.
+        if (chain_cache) fallback_uncached = false;
         // Only a genuine cache miss requires native children for a new
         // retained entry or an uncached fallback submission. Evict idle
         // cached instruction BOs first so miss construction does not allocate
